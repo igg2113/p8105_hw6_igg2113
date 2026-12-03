@@ -1,0 +1,90 @@
+---
+title: "Homework 6"
+author: "Isabella Gerlitz"
+output: github_document
+---
+
+```{r setup, message = FALSE}
+library(tidyverse)
+library(p8105.datasets)
+library(modelr)
+
+set.seed(1)
+```
+
+## Problem 1
+
+```{r homicide_import, message = FALSE}
+homicide_df = 
+  read_csv("data/homicide-data.csv", na = c("", "NA", "Unknown")) |> 
+  mutate(
+    city_state = str_c(city, ", ", state),
+    resolved = as.numeric(disposition == "Closed by arrest"),
+    victim_age = as.numeric(victim_age)
+  ) |> 
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("White", "Black")
+  )
+```
+
+```{r baltimore_glm}
+baltimore_df = 
+  homicide_df |> 
+  filter(city_state == "Baltimore, MD")
+
+fit_logistic = 
+  glm(resolved ~ victim_age + victim_sex + victim_race, 
+      data = baltimore_df, family = binomial())
+
+fit_logistic |> 
+  broom::tidy() |> 
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(estimate - 1.96 * std.error),
+    CI_upper = exp(estimate + 1.96 * std.error)
+  ) |> 
+  filter(term == "victim_sexMale") |> 
+  select(term, OR, CI_lower, CI_upper) |> 
+  knitr::kable(digits = 3)
+```
+
+In Baltimore, the odds of a homicide being solved for male victims are .426 time (95% CI: 0.325, 0.558) the odds of females, adjusting for age and race.
+
+```{r city_glms}
+city_results_df = 
+  homicide_df |> 
+  nest(data = -city_state) |> 
+  mutate(
+    fits = map(data, \(df) glm(resolved ~ victim_age + victim_sex + victim_race, 
+                               data = df, family = binomial())),
+    results = map(fits, broom::tidy)
+  ) |> 
+  select(city_state, results) |> 
+  unnest(results) |> 
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(estimate - 1.96 * std.error),
+    CI_upper = exp(estimate + 1.96 * std.error)
+  ) |> 
+  filter(term == "victim_sexMale") |> 
+  select(city_state, OR, CI_lower, CI_upper)
+```
+
+```{r city_or_plot, fig.width = 8, fig.height = 8}
+city_results_df |> 
+  mutate(city_state = fct_reorder(city_state, OR)) |> 
+  ggplot(aes(x = OR, y = city_state)) +
+  geom_point() +
+  geom_errorbar(aes(xmin = CI_lower, xmax = CI_upper)) +
+  geom_vline(xintercept = 1, linetype = "dashed") +
+  labs(
+    title = "Odds of solving homicides, male vs. female victims",
+    x = "Adjusted odds ratio (95% CI)",
+    y = "City"
+  )
+```
+
+For most cities, the odds ratio is below 1. This measn homocides with male victims are less likely to be solved than those with female victims, adjusting for age and race. New York, NY has the lowest OR (~0.26) and Albuquerque, NM has the highest (~1.77). For cities with OR greater than one, the confidence interval contains one, so we cannot be sure this is evidence of a real difference.
+
+
